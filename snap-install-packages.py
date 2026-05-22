@@ -6,10 +6,10 @@ file store (Nexus raw repo, nginx/Apache autoindex, etc.).
 
 Usage: snap-install-packages.py -s <source> [-f <package-file>] [snap ...]
 
-  -f  Package file — snap names one per line, optional snap install flags
+  -f  Package file - snap names one per line, optional snap install flags
       after the name (e.g. "vlc --classic"). Same format as
       snap-download-packages.sh.
-  -s  Source — local directory path OR base HTTP URL:
+  -s  Source - local directory path OR base HTTP URL:
         /mnt/usb/snaps
         http://nexus.example.com/repository/snaps
 
@@ -17,7 +17,7 @@ A package file, one or more snap names as arguments, or both may be given.
 Per-package flags (e.g. --classic) are only supported via the package file.
 
 The HTTP source must serve an HTML directory listing (anonymous access).
-Classic confinement is detected automatically — no need to specify --classic
+Classic confinement is detected automatically - no need to specify --classic
 in the package file unless snap install requires it for another reason.
 
 Requires: snap, unsquashfs (squashfs-tools)
@@ -92,7 +92,7 @@ class HttpSource:
             with urllib.request.urlopen(self.base_url) as resp:
                 html = resp.read().decode(errors="replace")
         except URLError as exc:
-            sys.exit(f"error: could not reach {self.base_url} — {exc}")
+            sys.exit(f"error: could not reach {self.base_url} - {exc}")
 
         parser = _LinkParser()
         parser.feed(html)
@@ -219,7 +219,7 @@ def main() -> None:
 
     for cmd in ("snap", "unsquashfs"):
         if not shutil.which(cmd):
-            sys.exit(f"error: '{cmd}' not found — install snapd and squashfs-tools")
+            sys.exit(f"error: '{cmd}' not found - install snapd and squashfs-tools")
 
     packages: list[tuple[str, list[str]]] = []
     if args.file:
@@ -228,7 +228,7 @@ def main() -> None:
             sys.exit(f"error: package file not found: {package_file}")
         packages.extend(read_package_file(package_file))
 
-    # Positional args — no per-package flags
+    # Positional args - no per-package flags
     packages.extend((name, []) for name in args.packages)
 
     # Deduplicate while preserving order and first-seen flags
