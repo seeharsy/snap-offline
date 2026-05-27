@@ -56,6 +56,13 @@ class LocalSource:
     def __init__(self, directory: Path):
         self.directory = directory
 
+    def peek_revision(self, name: str) -> int | None:
+        candidates = sorted(
+            self.directory.glob(f"{name}_*.snap"),
+            key=lambda p: int(p.stem.rsplit("_", 1)[-1]),
+        )
+        return int(candidates[-1].stem.rsplit("_", 1)[-1]) if candidates else None
+
     def resolve(self, name: str) -> tuple[Path, Path | None]:
         """Return (snap_path, assert_path|None) for the highest local revision."""
         candidates = sorted(
@@ -112,10 +119,15 @@ class HttpSource:
                             "assert_url": urljoin(self.base_url, f"{stem}.assert"),
                         })
 
+    def peek_revision(self, name: str) -> int | None:
+        if not self._index:
+            print("Fetching directory listing...", flush=True)
+            self._build_index()
+        return self._index.get(name, {}).get("revision")
+
     def resolve(self, name: str, dest_dir: Path) -> tuple[Path, Path | None]:
         """Download snap (and assert if available) to dest_dir."""
         if not self._index:
-            print("Fetching directory listing...", flush=True)
             self._build_index()
 
         if name not in self._index:
@@ -157,8 +169,16 @@ def is_classic(snap_file: Path) -> bool:
     return False
 
 
-def is_installed(name: str) -> bool:
-    return subprocess.run(["snap", "list", name], capture_output=True).returncode == 0
+def get_installed_revision(name: str) -> int | None:
+    """Return installed snap revision number, or None if not installed."""
+    result = subprocess.run(["snap", "list", name], capture_output=True, text=True)
+    if result.returncode != 0:
+        return None
+    lines = result.stdout.splitlines()
+    if len(lines) < 2:
+        return None
+    parts = lines[1].split()
+    return int(parts[2]) if len(parts) >= 3 and parts[2].isdigit() else None
 
 
 # ── Install ───────────────────────────────────────────────────────────────────
@@ -174,7 +194,9 @@ def install_snaps(queue: list[tuple[Path, Path | None, list[str]]]) -> None:
         progress = False
         next_pending = []
         for snap_file, assert_file, flags in pending:
-            cmd = ["snap", "install", "--dangerous"]
+            cmd = ["snap", "install"]
+            if not assert_file:
+                cmd.append("--dangerous")
             if is_classic(snap_file):
                 cmd.append("--classic")
             cmd.extend(flags)
@@ -188,11 +210,12 @@ def install_snaps(queue: list[tuple[Path, Path | None, list[str]]]) -> None:
 
         if not progress:
             print("error: could not install the following snaps:", file=sys.stderr)
-            for snap_file, _, flags in next_pending:
-                result = subprocess.run(
-                    ["snap", "install", "--dangerous", str(snap_file)],
-                    capture_output=True, text=True,
-                )
+            for snap_file, assert_file, flags in next_pending:
+                cmd = ["snap", "install"]
+                if not assert_file:
+                    cmd.append("--dangerous")
+                cmd.append(str(snap_file))
+                result = subprocess.run(cmd, capture_output=True, text=True)
                 print(f"  {snap_file.name}: {result.stderr.strip()}", file=sys.stderr)
             sys.exit(1)
 
@@ -258,12 +281,20 @@ def main() -> None:
 
     tmp = Path(tempfile.mkdtemp(prefix="snap-install-")) if is_remote else None
     try:
+        n_updated = 0
         queue: list[tuple[Path, Path | None, list[str]]] = []
         for name, flags in packages:
-            if is_installed(name):
-                print(f"  skip   {name} (already installed)")
-                continue
-            print(f"  fetch  {name}")
+            installed_rev = get_installed_revision(name)
+            is_update = False
+            if installed_rev is not None:
+                available_rev = source.peek_revision(name)
+                if available_rev is None or available_rev <= installed_rev:
+                    print(f"  skip   {name} (revision {installed_rev}, up to date)")
+                    continue
+                print(f"  update {name} (revision {installed_rev} -> {available_rev})")
+                is_update = True
+            else:
+                print(f"  fetch  {name}")
             try:
                 if isinstance(source, HttpSource):
                     assert tmp is not None
@@ -274,6 +305,8 @@ def main() -> None:
                 print(f"  !!     {exc}", file=sys.stderr)
                 continue
             queue.append((snap_file, assert_file, flags))
+            if is_update:
+                n_updated += 1
 
         if queue:
             print("───────────────────────────────────────")
@@ -281,9 +314,10 @@ def main() -> None:
             install_snaps(queue)
 
         print("───────────────────────────────────────")
-        installed = sum(1 for _ in queue)
-        skipped = len(packages) - len(queue)
-        print(f"Done. Installed {installed}, skipped {skipped} (already installed).")
+        n_processed = len(queue)
+        n_installed = n_processed - n_updated
+        n_skipped = len(packages) - n_processed
+        print(f"Done. Installed {n_installed}, updated {n_updated}, skipped {n_skipped}.")
     finally:
         if tmp:
             shutil.rmtree(tmp, ignore_errors=True)
