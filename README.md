@@ -35,6 +35,8 @@ chromium --channel=candidate
 
 Installs snaps from a local directory or an HTTP file store. The source can be a USB drive, an NFS mount, a Nexus raw hosted repository, or any HTTP server that serves a plain directory listing.
 
+The script handles both fresh installs and updates. For each snap it compares the installed revision against the highest revision available in the source, and only installs if the source is newer. Already up-to-date snaps are skipped without touching the system.
+
 Classic confinement is detected automatically from each snap's metadata -- no need to specify `--classic` in the package file.
 
 **Requirements:** Python 3.10+, `snapd`, `squashfs-tools`
